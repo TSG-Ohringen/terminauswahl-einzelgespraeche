@@ -6,7 +6,7 @@ const path = require("path");
 const PORT = process.env.PORT || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || "bitte-aendern";
 const DATA_FILE = process.env.DATA_FILE || "./data.json";
-const TITLE = process.env.TITLE || "TSG Öhringen – Termin wählen";
+const TITLE = process.env.TITLE || "U19 TSG Öhringen – Einzelgespräche";
 const SHOW_NAMES = process.env.SHOW_NAMES !== "0"; // 0 = Namen anderer Spieler verbergen
 
 // Standard-Termine: werden beim ersten Start automatisch angelegt.
@@ -54,7 +54,7 @@ app.post("/api/book", (req, res) => {
   const existing = db.slots.find((s) => same(s.name, name));
   if (existing && existing === slot) return res.json({ ok: true, label: slot.label });
   if (existing)
-    return res.status(409).json({ error: "Du hast bereits einen Termin: " + existing.label + ". Eine Änderung ist nur über uns möglich." });
+    return res.status(409).json({ error: "Du hast bereits einen Termin: " + existing.label + ". Eine Änderung ist nur über den Admin möglich." });
   if (slot.name)
     return res.status(409).json({ error: "Dieser Termin ist leider schon vergeben. Bitte wähle einen anderen." });
   slot.name = name;
@@ -137,11 +137,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,.slot:focus-visi
 const send = (html) => (req, res) => res.type("html").send(html);
 
 const publicHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${TITLE}</title><style>${css}</style></head><body>
-<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">TSG Öhringen</div></header><main>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${TITLE}</title><link rel="icon" type="image/png" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png"><style>${css}</style></head><body>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE}</div></header><main>
 <h1>Termin wählen</h1><p class="sub">Gib deinen Namen ein und wähle genau einen Termin. Nach dem Eintragen ist keine Änderung mehr möglich.</p>
 <div id="msg" role="status"></div>
-<div id="hint" class="msg" hidden></div>
+<div id="hint" class="msg" style="white-space:pre-line" hidden></div>
 <div class="card"><label for="n">Dein Name</label><input id="n" maxlength="60" autocomplete="name" placeholder="Vor- und Nachname"></div>
 <div class="card"><div id="list">Lade …</div>
 <button class="primary" id="ok" disabled>Termin eintragen</button></div>
@@ -157,7 +157,7 @@ function render(){
   list.innerHTML="";
   const m=mine();
   hint.hidden=!m;
-  if(m)hint.textContent="Du bist eingetragen: "+m.label+". Eine Änderung ist nur über uns möglich.";
+  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\nEine Änderung ist nur über den Admin möglich.";
   ok.hidden=!!m;
   ok.disabled=!(sel&&n.value.trim());
   if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
@@ -194,8 +194,8 @@ ok.onclick=async()=>{
   ok.disabled=true;
   const r=await fetch("/api/book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:sel,name:n.value})});
   const j=await r.json();
-  msg.className="msg"+(r.ok?"":" err");
-  msg.textContent=r.ok?"Eingetragen: "+j.label+". Bis dann!":j.error;
+  msg.className=r.ok?"":"msg err";
+  msg.textContent=r.ok?"":j.error;
   if(r.ok){myName=n.value.trim();n.value=myName;n.readOnly=true;try{localStorage.setItem("booked",myName)}catch{}sel=null}
   window.scrollTo({top:0,behavior:"smooth"});
   await load();
@@ -204,8 +204,8 @@ load();setInterval(load,15000);
 </script></body></html>`;
 
 const adminHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung</title><style>${css}</style></head><body>
-<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">TSG Öhringen – Verwaltung</div></header><main>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung – ${TITLE}</title><link rel="icon" type="image/png" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png"><style>${css}</style></head><body>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE} – Verwaltung</div></header><main>
 <div class="card"><label for="k">Admin-Schlüssel</label><input id="k" type="password" autocomplete="off">
 <button class="primary" id="login" style="margin-top:12px">Anmelden</button></div>
 <div id="msg"></div>
