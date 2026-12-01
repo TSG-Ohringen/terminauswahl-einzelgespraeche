@@ -1,6 +1,7 @@
 const express = require("express");
 const fs = require("fs");
 const crypto = require("crypto");
+const path = require("path");
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || "bitte-aendern";
@@ -96,7 +97,8 @@ const css = `
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{background:var(--accent);color:#fff;padding:18px 16px}
-header div{max-width:520px;margin:0 auto;font-size:1.25rem;font-weight:700}
+header div{max-width:520px;margin:0 auto;font-size:1.25rem;font-weight:700;display:flex;align-items:center;gap:12px}
+header img{height:60px;width:auto;background:#fff;border-radius:8px;padding:4px}
 main{max-width:520px;margin:0 auto;padding:24px 16px 80px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
 h1{font-size:1.35rem;margin:0 0 4px}
@@ -133,7 +135,7 @@ const send = (html) => (req, res) => res.type("html").send(html);
 
 const publicHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${TITLE}</title><style>${css}</style></head><body>
-<header><div>TSG Öhringen</div></header><main>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">TSG Öhringen</div></header><main>
 <h1>Termin wählen</h1><p class="sub">Gib deinen Namen ein und wähle genau einen Termin.</p>
 <div id="msg" role="status"></div>
 <div class="card"><label for="n">Dein Name</label><input id="n" maxlength="60" autocomplete="name" placeholder="Vor- und Nachname"></div>
@@ -191,7 +193,7 @@ load();setInterval(load,15000);
 
 const adminHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung</title><style>${css}</style></head><body>
-<header><div>TSG Öhringen – Verwaltung</div></header><main>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">TSG Öhringen – Verwaltung</div></header><main>
 <div class="card"><label for="k">Admin-Schlüssel</label><input id="k" type="password" autocomplete="off">
 <button class="primary" id="login" style="margin-top:12px">Anmelden</button></div>
 <div id="msg"></div>
@@ -234,6 +236,13 @@ async function load(){
 $("login").onclick=load;
 $("add").onclick=async()=>{await fetch("/api/admin/slots",{method:"POST",headers:H(),body:JSON.stringify({labels:$("labels").value})});$("labels").value="";load()};
 </script></body></html>`;
+
+// Logo: liegt eine Datei logo.png neben server.js, wird sie genutzt, sonst das FUPA-Logo
+const LOGO_FILE = path.join(__dirname, "logo.png");
+const LOGO_URL = "https://image.fupa.net/club/kvjQibqSB4wi/800x800.png";
+app.get("/logo.png", (req, res) =>
+  fs.existsSync(LOGO_FILE) ? res.sendFile(LOGO_FILE) : res.redirect(LOGO_URL)
+);
 
 app.get("/", send(publicHtml));
 app.get("/admin", send(adminHtml));
