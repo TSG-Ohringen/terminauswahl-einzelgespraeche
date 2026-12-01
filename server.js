@@ -157,7 +157,7 @@ function render(){
   list.innerHTML="";
   const m=mine();
   hint.hidden=!m;
-  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\nEine Änderung ist nur über den Admin möglich.";
+  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\\nEine Änderung ist nur über den Admin möglich.";
   ok.hidden=!!m;
   ok.disabled=!(sel&&n.value.trim());
   if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
@@ -205,7 +205,7 @@ load();setInterval(load,15000);
 
 const adminHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung – ${TITLE}</title><link rel="icon" type="image/png" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png"><style>${css}</style></head><body>
-<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE} – Verwaltung</div></header><main>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE} Verwaltung</div></header><main>
 <div class="card"><label for="k">Admin-Schlüssel</label><input id="k" type="password" autocomplete="off">
 <button class="primary" id="login" style="margin-top:12px">Anmelden</button></div>
 <div id="msg"></div>
