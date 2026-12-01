@@ -1,0 +1,241 @@
+const express = require("express");
+const fs = require("fs");
+const crypto = require("crypto");
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_KEY = process.env.ADMIN_KEY || "bitte-aendern";
+const DATA_FILE = process.env.DATA_FILE || "./data.json";
+const TITLE = process.env.TITLE || "TSG Öhringen – Termin wählen";
+const SHOW_NAMES = process.env.SHOW_NAMES !== "0"; // 0 = Namen anderer Spieler verbergen
+
+// Standard-Termine: werden beim ersten Start automatisch angelegt.
+// Format: Tag -> Uhrzeiten (je 30 Minuten)
+const DEFAULT_SLOTS = [
+  ["Dienstag, 08.12.", ["18:00", "18:30", "19:00", "19:30", "20:00"]],
+  ["Mittwoch, 09.12.", ["18:00", "18:30", "19:00", "19:30", "20:00"]],
+  ["Donnerstag, 10.12.", ["18:00", "18:30", "19:00", "19:30"]],
+  ["Dienstag, 15.12.", ["18:00", "18:30", "19:00", "19:30", "20:00"]],
+  ["Donnerstag, 17.12.", ["18:00", "18:30", "19:00"]],
+];
+
+const newSlot = (label) => ({ id: crypto.randomUUID(), label, name: null, bookedAt: null });
+
+// Datenformat: { slots: [{ id, label, name|null, bookedAt|null }] }
+let db = { slots: [] };
+try { db = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch {}
+if (!db.slots || !db.slots.length) {
+  db.slots = DEFAULT_SLOTS.flatMap(([day, times]) =>
+    times.map((t) => newSlot(day + " – " + t + " Uhr (30 Min.)"))
+  );
+  fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+}
+const save = () => fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+
+const app = express();
+app.use(express.json());
+const isAdmin = (req) => req.get("x-admin-key") === ADMIN_KEY;
+const clean = (v) => String(v || "").trim().replace(/\s+/g, " ").slice(0, 60);
+const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+// --- Öffentlich ---
+app.get("/api/slots", (req, res) => {
+  res.json(db.slots.map((s) => ({
+    id: s.id, label: s.label, taken: !!s.name, name: SHOW_NAMES ? s.name : null,
+  })));
+});
+
+// Jede Person hat genau einen Termin. Wer erneut wählt, wird umgebucht.
+app.post("/api/book", (req, res) => {
+  const name = clean(req.body.name);
+  const slot = db.slots.find((s) => s.id === req.body.id);
+  if (!name) return res.status(400).json({ error: "Bitte gib deinen Namen ein." });
+  if (!slot) return res.status(404).json({ error: "Termin nicht gefunden." });
+  if (slot.name && !same(slot.name, name))
+    return res.status(409).json({ error: "Dieser Termin ist leider schon vergeben. Bitte wähle einen anderen." });
+  const old = db.slots.find((s) => s !== slot && same(s.name, name));
+  if (old) { old.name = null; old.bookedAt = null; }
+  slot.name = name;
+  slot.bookedAt = new Date().toISOString();
+  save();
+  res.json({ ok: true, label: slot.label, moved: !!old });
+});
+
+// --- Admin ---
+const guard = (req, res, next) =>
+  isAdmin(req) ? next() : res.status(401).json({ error: "Falscher Schlüssel" });
+
+app.get("/api/admin/slots", guard, (req, res) => res.json(db.slots));
+
+app.post("/api/admin/slots", guard, (req, res) => {
+  const labels = String(req.body.labels || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  labels.forEach((l) => db.slots.push(newSlot(l.slice(0, 120))));
+  save();
+  res.json({ added: labels.length });
+});
+
+// Namen setzen/ändern (leer = Termin freigeben)
+app.put("/api/admin/slots/:id/name", guard, (req, res) => {
+  const s = db.slots.find((x) => x.id === req.params.id);
+  if (!s) return res.status(404).json({ error: "Termin nicht gefunden." });
+  const name = clean(req.body.name);
+  s.name = name || null;
+  s.bookedAt = name ? new Date().toISOString() : null;
+  save();
+  res.json({ ok: true });
+});
+
+app.delete("/api/admin/slots/:id", guard, (req, res) => {
+  db.slots = db.slots.filter((x) => x.id !== req.params.id);
+  save();
+  res.json({ ok: true });
+});
+
+// --- Seiten ---
+const css = `
+:root{--bg:#f6f6f6;--fg:#1a1a1a;--muted:#6b6b6b;--line:#e2e2e2;--card:#fff;--accent:#c8102e;--accent-dark:#a30d25;--accent-soft:#fdeaed;--taken:#f0f0f0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--accent);color:#fff;padding:18px 16px}
+header div{max-width:520px;margin:0 auto;font-size:1.25rem;font-weight:700}
+main{max-width:520px;margin:0 auto;padding:24px 16px 80px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+h1{font-size:1.35rem;margin:0 0 4px}
+h2{font-size:1rem;margin:0 0 10px}
+h3{font-size:.95rem;margin:18px 0 8px;padding-bottom:4px;border-bottom:2px solid var(--accent)}
+h3:first-of-type{margin-top:0}
+.sub{color:var(--muted);margin:0 0 18px}
+label{display:block;font-weight:600;margin-bottom:6px}
+input,textarea{font:inherit;width:100%;padding:11px 12px;border:1px solid #cfcfcf;border-radius:8px;background:#fff;color:var(--fg)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.slot{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font:inherit;color:inherit;background:#fff;border:1.5px solid var(--line);border-radius:8px;padding:12px 14px;cursor:pointer}
+.slot .dot{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid #b5b5b5}
+.slot .who{margin-left:auto;color:var(--muted);font-size:.9rem}
+.slot:hover:not(:disabled){border-color:var(--accent)}
+.slot.sel{border-color:var(--accent);background:var(--accent-soft)}
+.slot.sel .dot,.slot.mine .dot{border-color:var(--accent);background:radial-gradient(var(--accent) 0 45%,transparent 50%)}
+.slot.mine{border-color:var(--accent)}
+.slot:disabled{background:var(--taken);color:var(--muted);cursor:not-allowed}
+.slot:disabled .l{text-decoration:line-through}
+button.primary,button.ghost{font:inherit;font-weight:600;border-radius:8px;padding:11px 18px;cursor:pointer}
+button.primary{border:0;background:var(--accent);color:#fff;width:100%;margin-top:16px}
+button.primary:hover:not(:disabled){background:var(--accent-dark)}
+button.primary:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{background:#fff;color:var(--accent);border:1.5px solid var(--line);padding:6px 10px;font-size:.9rem}
+button:focus-visible,input:focus-visible,textarea:focus-visible,.slot:focus-visible{outline:3px solid #000;outline-offset:2px}
+.row{display:flex;gap:8px;margin-top:12px;justify-content:flex-end}
+.msg{padding:14px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent);margin-bottom:16px}
+.msg.err{background:#fff;color:var(--accent-dark)}
+.adm li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.adm .btns{display:flex;gap:6px;flex-wrap:wrap}
+.free{color:var(--muted)}
+`;
+const send = (html) => (req, res) => res.type("html").send(html);
+
+const publicHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${TITLE}</title><style>${css}</style></head><body>
+<header><div>TSG Öhringen</div></header><main>
+<h1>Termin wählen</h1><p class="sub">Gib deinen Namen ein und wähle genau einen Termin.</p>
+<div id="msg" role="status"></div>
+<div class="card"><label for="n">Dein Name</label><input id="n" maxlength="60" autocomplete="name" placeholder="Vor- und Nachname"></div>
+<div class="card"><div id="list">Lade …</div>
+<button class="primary" id="ok" disabled>Termin eintragen</button></div>
+</main><script>
+const $=id=>document.getElementById(id);
+const list=$("list"),n=$("n"),ok=$("ok"),msg=$("msg");
+let slots=[],sel=null;
+try{n.value=localStorage.getItem("name")||""}catch{}
+const mine=()=>slots.find(s=>s.name&&s.name.toLowerCase()===n.value.trim().toLowerCase());
+function upd(){ok.disabled=!(sel&&n.value.trim());const m=mine();ok.textContent=m&&sel&&sel!==m.id?"Auf diesen Termin wechseln":"Termin eintragen"}
+function render(){
+  list.innerHTML="";
+  if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
+  const m=mine();let ul=null,lastDay=null;
+  for(const s of slots){
+    const parts=s.label.split(" – "),day=parts.length>1?parts[0]:"",time=parts.length>1?parts.slice(1).join(" – "):s.label;
+    if(day!==lastDay){
+      if(day){const h=document.createElement("h3");h.textContent=day;list.append(h)}
+      ul=document.createElement("ul");list.append(ul);lastDay=day;
+    }
+    const li=document.createElement("li"),b=document.createElement("button");
+    const isMine=m&&m.id===s.id;
+    b.type="button";b.className="slot"+(sel===s.id?" sel":"")+(isMine?" mine":"");
+    const d=document.createElement("span");d.className="dot";
+    const l=document.createElement("span");l.className="l";l.textContent=time;
+    b.append(d,l);
+    if(isMine){const w=document.createElement("span");w.className="who";w.textContent="dein Termin";b.append(w)}
+    else if(s.taken){b.disabled=true;const w=document.createElement("span");w.className="who";w.textContent=s.name||"vergeben";b.append(w)}
+    b.onclick=()=>{sel=s.id;render()};
+    li.append(b);ul.append(li);
+  }
+  upd();
+}
+async function load(){
+  slots=await (await fetch("/api/slots")).json();
+  const m=mine();
+  if(sel&&slots.find(s=>s.id===sel&&s.taken&&!(m&&m.id===sel)))sel=null;
+  render();
+}
+n.oninput=render;
+ok.onclick=async()=>{
+  ok.disabled=true;
+  const r=await fetch("/api/book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:sel,name:n.value})});
+  const j=await r.json();
+  msg.className="msg"+(r.ok?"":" err");
+  msg.textContent=r.ok?(j.moved?"Geändert auf: ":"Eingetragen: ")+j.label+". Bis dann!":j.error;
+  if(r.ok){try{localStorage.setItem("name",n.value.trim())}catch{}sel=null}
+  window.scrollTo({top:0,behavior:"smooth"});
+  await load();
+};
+load();setInterval(load,15000);
+</script></body></html>`;
+
+const adminHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung</title><style>${css}</style></head><body>
+<header><div>TSG Öhringen – Verwaltung</div></header><main>
+<div class="card"><label for="k">Admin-Schlüssel</label><input id="k" type="password" autocomplete="off">
+<button class="primary" id="login" style="margin-top:12px">Anmelden</button></div>
+<div id="msg"></div>
+<section id="adm" hidden>
+<div class="card"><h2>Termine und Namen</h2><ul id="list" class="adm"></ul></div>
+<div class="card"><h2>Weitere Termine hinzufügen</h2>
+<textarea id="labels" rows="4" placeholder="Ein Termin pro Zeile, z. B.&#10;Dienstag, 22.12. – 18:00 Uhr (30 Min.)"></textarea>
+<button class="primary" id="add">Hinzufügen</button></div>
+</section></main><script>
+const $=id=>document.getElementById(id);
+const H=()=>({"Content-Type":"application/json","x-admin-key":$("k").value});
+async function load(){
+  const r=await fetch("/api/admin/slots",{headers:H()});
+  if(!r.ok){$("msg").className="msg err";$("msg").textContent="Falscher Schlüssel.";$("adm").hidden=true;return}
+  $("msg").textContent="";$("msg").className="";$("adm").hidden=false;
+  const slots=await r.json();const ul=$("list");ul.innerHTML="";
+  for(const s of slots){
+    const li=document.createElement("li");
+    const t=document.createElement("span");
+    t.textContent=s.label+" – ";
+    const who=document.createElement("strong");
+    who.textContent=s.name||"frei";if(!s.name)who.className="free";
+    t.append(who);li.append(t);
+    const box=document.createElement("span");box.className="btns";
+    const ren=document.createElement("button");ren.className="ghost";
+    ren.textContent=s.name?"Name ändern":"Name eintragen";
+    ren.onclick=async()=>{
+      const v=prompt("Name für diesen Termin (leer lassen = Termin freigeben):",s.name||"");
+      if(v===null)return;
+      await fetch("/api/admin/slots/"+s.id+"/name",{method:"PUT",headers:H(),body:JSON.stringify({name:v})});load();
+    };
+    box.append(ren);
+    if(s.name){const f=document.createElement("button");f.className="ghost";f.textContent="Freigeben";
+      f.onclick=async()=>{await fetch("/api/admin/slots/"+s.id+"/name",{method:"PUT",headers:H(),body:JSON.stringify({name:""})});load()};box.append(f)}
+    const d=document.createElement("button");d.className="ghost";d.textContent="Löschen";
+    d.onclick=async()=>{if(confirm("Termin wirklich löschen?")){await fetch("/api/admin/slots/"+s.id,{method:"DELETE",headers:H()});load()}};
+    box.append(d);li.append(box);ul.append(li);
+  }
+}
+$("login").onclick=load;
+$("add").onclick=async()=>{await fetch("/api/admin/slots",{method:"POST",headers:H(),body:JSON.stringify({labels:$("labels").value})});$("labels").value="";load()};
+</script></body></html>`;
+
+app.get("/", send(publicHtml));
+app.get("/admin", send(adminHtml));
+
+app.listen(PORT, () => console.log("Läuft auf Port " + PORT));
