@@ -157,7 +157,7 @@ function render(){
   list.innerHTML="";
   const m=mine();
   hint.hidden=!m;
-  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\\nEine Änderung ist nur über den Admin möglich.";
+  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\\nEine Änderung ist nur über den Admin möglich.\\nDenk dran, deinen ausgefüllten Fragebogen mitzubringen!";
   ok.hidden=!!m;
   ok.disabled=!(sel&&n.value.trim());
   if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
