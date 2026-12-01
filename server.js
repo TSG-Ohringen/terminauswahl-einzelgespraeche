@@ -45,20 +45,22 @@ app.get("/api/slots", (req, res) => {
   })));
 });
 
-// Jede Person hat genau einen Termin. Wer erneut wählt, wird umgebucht.
+// Jede Person hat genau einen Termin. Ein Wechsel ist nur über die Verwaltung möglich.
 app.post("/api/book", (req, res) => {
   const name = clean(req.body.name);
   const slot = db.slots.find((s) => s.id === req.body.id);
   if (!name) return res.status(400).json({ error: "Bitte gib deinen Namen ein." });
   if (!slot) return res.status(404).json({ error: "Termin nicht gefunden." });
-  if (slot.name && !same(slot.name, name))
+  const existing = db.slots.find((s) => same(s.name, name));
+  if (existing && existing === slot) return res.json({ ok: true, label: slot.label });
+  if (existing)
+    return res.status(409).json({ error: "Du hast bereits einen Termin: " + existing.label + ". Eine Änderung ist nur über uns möglich." });
+  if (slot.name)
     return res.status(409).json({ error: "Dieser Termin ist leider schon vergeben. Bitte wähle einen anderen." });
-  const old = db.slots.find((s) => s !== slot && same(s.name, name));
-  if (old) { old.name = null; old.bookedAt = null; }
   slot.name = name;
   slot.bookedAt = new Date().toISOString();
   save();
-  res.json({ ok: true, label: slot.label, moved: !!old });
+  res.json({ ok: true, label: slot.label });
 });
 
 // --- Admin ---
@@ -116,6 +118,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .slot.sel{border-color:var(--accent);background:var(--accent-soft)}
 .slot.sel .dot,.slot.mine .dot{border-color:var(--accent);background:radial-gradient(var(--accent) 0 45%,transparent 50%)}
 .slot.mine{border-color:var(--accent)}
+.slot.locked{opacity:.5;cursor:not-allowed}
 .slot:disabled{background:var(--taken);color:var(--muted);cursor:not-allowed}
 .slot:disabled .l{text-decoration:line-through}
 button.primary,button.ghost{font:inherit;font-weight:600;border-radius:8px;padding:11px 18px;cursor:pointer}
@@ -136,22 +139,29 @@ const send = (html) => (req, res) => res.type("html").send(html);
 const publicHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${TITLE}</title><style>${css}</style></head><body>
 <header><div><img src="/logo.png" alt="TSG Öhringen" height="60">TSG Öhringen</div></header><main>
-<h1>Termin wählen</h1><p class="sub">Gib deinen Namen ein und wähle genau einen Termin.</p>
+<h1>Termin wählen</h1><p class="sub">Gib deinen Namen ein und wähle genau einen Termin. Nach dem Eintragen ist keine Änderung mehr möglich.</p>
 <div id="msg" role="status"></div>
+<div id="hint" class="msg" hidden></div>
 <div class="card"><label for="n">Dein Name</label><input id="n" maxlength="60" autocomplete="name" placeholder="Vor- und Nachname"></div>
 <div class="card"><div id="list">Lade …</div>
 <button class="primary" id="ok" disabled>Termin eintragen</button></div>
 </main><script>
 const $=id=>document.getElementById(id);
-const list=$("list"),n=$("n"),ok=$("ok"),msg=$("msg");
-let slots=[],sel=null;
-try{n.value=localStorage.getItem("name")||""}catch{}
-const mine=()=>slots.find(s=>s.name&&s.name.toLowerCase()===n.value.trim().toLowerCase());
-function upd(){ok.disabled=!(sel&&n.value.trim());const m=mine();ok.textContent=m&&sel&&sel!==m.id?"Auf diesen Termin wechseln":"Termin eintragen"}
+const list=$("list"),n=$("n"),ok=$("ok"),msg=$("msg"),hint=$("hint");
+let slots=[],sel=null,myName="";
+try{myName=localStorage.getItem("booked")||""}catch{}
+if(myName){n.value=myName;n.readOnly=true}
+const cur=()=>(myName||n.value).trim().toLowerCase();
+const mine=()=>slots.find(s=>s.name&&s.name.toLowerCase()===cur());
 function render(){
   list.innerHTML="";
+  const m=mine();
+  hint.hidden=!m;
+  if(m)hint.textContent="Du bist eingetragen: "+m.label+". Eine Änderung ist nur über uns möglich.";
+  ok.hidden=!!m;
+  ok.disabled=!(sel&&n.value.trim());
   if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
-  const m=mine();let ul=null,lastDay=null;
+  let ul=null,lastDay=null;
   for(const s of slots){
     const parts=s.label.split(" – "),day=parts.length>1?parts[0]:"",time=parts.length>1?parts.slice(1).join(" – "):s.label;
     if(day!==lastDay){
@@ -164,15 +174,17 @@ function render(){
     const d=document.createElement("span");d.className="dot";
     const l=document.createElement("span");l.className="l";l.textContent=time;
     b.append(d,l);
-    if(isMine){const w=document.createElement("span");w.className="who";w.textContent="dein Termin";b.append(w)}
-    else if(s.taken){b.disabled=true;const w=document.createElement("span");w.className="who";w.textContent=s.name||"vergeben";b.append(w)}
-    b.onclick=()=>{sel=s.id;render()};
+    const w=document.createElement("span");w.className="who";
+    if(isMine){w.textContent="dein Termin";b.append(w);b.style.cursor="default"}
+    else if(s.taken){b.disabled=true;w.textContent=s.name||"vergeben";b.append(w)}
+    else if(m){b.classList.add("locked");b.setAttribute("aria-disabled","true")}
+    else b.onclick=()=>{sel=s.id;render()};
     li.append(b);ul.append(li);
   }
-  upd();
 }
 async function load(){
   slots=await (await fetch("/api/slots")).json();
+  if(myName&&!mine()){myName="";n.readOnly=false;try{localStorage.removeItem("booked")}catch{}}
   const m=mine();
   if(sel&&slots.find(s=>s.id===sel&&s.taken&&!(m&&m.id===sel)))sel=null;
   render();
@@ -183,8 +195,8 @@ ok.onclick=async()=>{
   const r=await fetch("/api/book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:sel,name:n.value})});
   const j=await r.json();
   msg.className="msg"+(r.ok?"":" err");
-  msg.textContent=r.ok?(j.moved?"Geändert auf: ":"Eingetragen: ")+j.label+". Bis dann!":j.error;
-  if(r.ok){try{localStorage.setItem("name",n.value.trim())}catch{}sel=null}
+  msg.textContent=r.ok?"Eingetragen: "+j.label+". Bis dann!":j.error;
+  if(r.ok){myName=n.value.trim();n.value=myName;n.readOnly=true;try{localStorage.setItem("booked",myName)}catch{}sel=null}
   window.scrollTo({top:0,behavior:"smooth"});
   await load();
 };
