@@ -22,15 +22,50 @@ const DEFAULT_SLOTS = [
 const newSlot = (label) => ({ id: crypto.randomUUID(), label, name: null, bookedAt: null });
 
 // Datenformat: { slots: [{ id, label, name|null, bookedAt|null }] }
+// Speicher: Mit DATABASE_URL (Postgres) bleiben die Daten dauerhaft erhalten.
+// Ohne DATABASE_URL wird eine Datei genutzt (bei Render Free geht sie bei Neustarts verloren).
 let db = { slots: [] };
-try { db = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch {}
-if (!db.slots || !db.slots.length) {
-  db.slots = DEFAULT_SLOTS.flatMap(([day, times]) =>
-    times.map((t) => newSlot(day + " – " + t + " Uhr (30 Min.)"))
-  );
-  fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+let pool = null;
+if (process.env.DATABASE_URL) {
+  const { Pool } = require("pg");
+  pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DB_SSL === "0" ? false : { rejectUnauthorized: false },
+  });
 }
-const save = () => fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+
+let chain = Promise.resolve();
+const save = () => {
+  chain = chain.then(async () => {
+    const json = JSON.stringify(db, null, 2);
+    if (pool) {
+      await pool.query(
+        "INSERT INTO kv (key, value) VALUES ('db', $1) ON CONFLICT (key) DO UPDATE SET value = $1",
+        [json]
+      );
+    } else {
+      fs.writeFileSync(DATA_FILE, json);
+    }
+  }).catch((e) => console.error("SPEICHERN FEHLGESCHLAGEN:", e.message));
+  return chain;
+};
+
+async function init() {
+  if (pool) {
+    await pool.query("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const r = await pool.query("SELECT value FROM kv WHERE key = 'db'");
+    if (r.rows[0]) db = JSON.parse(r.rows[0].value);
+  } else {
+    try { db = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch {}
+  }
+  if (!db.slots || !db.slots.length) {
+    db.slots = DEFAULT_SLOTS.flatMap(([day, times]) =>
+      times.map((t) => newSlot(day + " – " + t + " Uhr (30 Min.)"))
+    );
+    await save();
+  }
+  console.log(pool ? "Speicher: Datenbank (dauerhaft)" : "Speicher: Datei (geht bei Render Free verloren)");
+}
 
 const app = express();
 app.use(express.json());
@@ -46,7 +81,7 @@ app.get("/api/slots", (req, res) => {
 });
 
 // Jede Person hat genau einen Termin. Ein Wechsel ist nur über die Verwaltung möglich.
-app.post("/api/book", (req, res) => {
+app.post("/api/book", async (req, res) => {
   const name = clean(req.body.name);
   const slot = db.slots.find((s) => s.id === req.body.id);
   if (!name) return res.status(400).json({ error: "Bitte gib deinen Namen ein." });
@@ -59,7 +94,7 @@ app.post("/api/book", (req, res) => {
     return res.status(409).json({ error: "Dieser Termin ist leider schon vergeben. Bitte wähle einen anderen." });
   slot.name = name;
   slot.bookedAt = new Date().toISOString();
-  save();
+  await save();
   res.json({ ok: true, label: slot.label });
 });
 
@@ -69,27 +104,27 @@ const guard = (req, res, next) =>
 
 app.get("/api/admin/slots", guard, (req, res) => res.json(db.slots));
 
-app.post("/api/admin/slots", guard, (req, res) => {
+app.post("/api/admin/slots", guard, async (req, res) => {
   const labels = String(req.body.labels || "").split("\n").map((l) => l.trim()).filter(Boolean);
   labels.forEach((l) => db.slots.push(newSlot(l.slice(0, 120))));
-  save();
+  await save();
   res.json({ added: labels.length });
 });
 
 // Namen setzen/ändern (leer = Termin freigeben)
-app.put("/api/admin/slots/:id/name", guard, (req, res) => {
+app.put("/api/admin/slots/:id/name", guard, async (req, res) => {
   const s = db.slots.find((x) => x.id === req.params.id);
   if (!s) return res.status(404).json({ error: "Termin nicht gefunden." });
   const name = clean(req.body.name);
   s.name = name || null;
   s.bookedAt = name ? new Date().toISOString() : null;
-  save();
+  await save();
   res.json({ ok: true });
 });
 
-app.delete("/api/admin/slots/:id", guard, (req, res) => {
+app.delete("/api/admin/slots/:id", guard, async (req, res) => {
   db.slots = db.slots.filter((x) => x.id !== req.params.id);
-  save();
+  await save();
   res.json({ ok: true });
 });
 
@@ -157,7 +192,7 @@ function render(){
   list.innerHTML="";
   const m=mine();
   hint.hidden=!m;
-  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\\nEine Änderung ist nur über den Admin möglich.\\nDenk dran, deinen ausgefüllten Fragebogen mitzubringen!";
+  if(m)hint.textContent="Du bist eingetragen: "+m.label+".\\nEine Änderung ist nur über den Admin möglich.";
   ok.hidden=!!m;
   ok.disabled=!(sel&&n.value.trim());
   if(!slots.length){list.textContent="Noch keine Termine angelegt.";return}
@@ -205,7 +240,7 @@ load();setInterval(load,15000);
 
 const adminHtml = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Verwaltung – ${TITLE}</title><link rel="icon" type="image/png" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png"><style>${css}</style></head><body>
-<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE} Verwaltung</div></header><main>
+<header><div><img src="/logo.png" alt="TSG Öhringen" height="60">${TITLE} – Verwaltung</div></header><main>
 <div class="card"><label for="k">Admin-Schlüssel</label><input id="k" type="password" autocomplete="off">
 <button class="primary" id="login" style="margin-top:12px">Anmelden</button></div>
 <div id="msg"></div>
@@ -259,4 +294,5 @@ app.get("/logo.png", (req, res) =>
 app.get("/", send(publicHtml));
 app.get("/admin", send(adminHtml));
 
-app.listen(PORT, () => console.log("Läuft auf Port " + PORT));
+init().then(() => app.listen(PORT, () => console.log("Läuft auf Port " + PORT)))
+  .catch((e) => { console.error("Start fehlgeschlagen:", e); process.exit(1); });
